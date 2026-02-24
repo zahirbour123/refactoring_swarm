@@ -4,11 +4,15 @@ from dotenv import load_dotenv, find_dotenv
 
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from src.prompts import (
+    AUDITOR_SYSTEM_PROMPT, AUDITOR_TASK_PROMPT,
+    FIXER_SYSTEM_PROMPT, FIXER_TASK_PROMPT, FIXER_WITH_FAILURE_TASK_PROMPT
+)
 
 from src.tools.analysis_tools import run_pylint
 from src.tools.file_tools import read_file, write_file
 from src.tools.judge_tools import run_pytest
-from utils.logger import log_experiment, ActionType
+from src.logger import log_experiment, ActionType
 
 load_dotenv(find_dotenv())
 
@@ -42,17 +46,10 @@ def auditor_agent(state: AgentState):
     code = read_file(file_path)
     lint = run_pylint(file_path)
     
-    prompt = f"""
-    Analyze this code and pylint report. 
-    Return a concise refactoring plan as a bulleted list.
-    CODE:
-    {code}
-    REPORT:
-    {lint}
-    """
+    prompt = AUDITOR_TASK_PROMPT.format(code=code, report=lint)
     
     response = llm.invoke([
-        SystemMessage(content="You are a Code Auditor."), 
+        SystemMessage(content=AUDITOR_SYSTEM_PROMPT), 
         HumanMessage(content=prompt)
     ])
     
@@ -77,16 +74,16 @@ def fixer_agent(state: AgentState):
     
     print(f"🔧 Fixer: Fixing {file_path}...")
     
-    prompt = f"""
-    Apply this plan to the code. Output ONLY python code.
-    PLAN:
-    {plan_text}
-    CODE:
-    {code}
-    """
+    # Use failure-aware prompt if there's a previous failure report
+    if state.get("failure_report"):
+        prompt = FIXER_WITH_FAILURE_TASK_PROMPT.format(
+            failure_report=state["failure_report"], plan=plan_text, code=code
+        )
+    else:
+        prompt = FIXER_TASK_PROMPT.format(plan=plan_text, code=code)
     
     response = llm.invoke([
-        SystemMessage(content="You are a Fixer. Output only code. No markdown."), 
+        SystemMessage(content=FIXER_SYSTEM_PROMPT), 
         HumanMessage(content=prompt)
     ])
     
